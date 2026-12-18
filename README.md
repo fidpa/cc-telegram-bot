@@ -394,7 +394,7 @@ Alert Socket -> JSON validation (Zod) -> Secret check -> SQLite insert -> Rate l
 | Document | Description |
 |----------|-------------|
 | [docs/SECURITY_AUDIT_REPORT.md](docs/SECURITY_AUDIT_REPORT.md) | Full audit: 22 findings, 7 attack vectors, all addressed |
-| [docs/security-limitations.md](docs/security-limitations.md) | 5 architectural limitations with accepted risks |
+| [docs/security-limitations.md](docs/security-limitations.md) | 6 open architectural limitations with accepted risks, 2 closed ones kept for reference |
 | [docs/EXAMPLES.md](docs/EXAMPLES.md) | Alert socket clients (Bash, Python, cron, systemd) |
 | [docs/LAUNCHAGENT.md](docs/LAUNCHAGENT.md) | macOS LaunchAgent setup for always-on operation |
 | [SECURITY.md](SECURITY.md) | Security model and vulnerability reporting |
@@ -504,7 +504,7 @@ MIT License, see [LICENSE](LICENSE)
 
 Marc Allgeier ([@fidpa](https://github.com/fidpa))
 
-**Why I Built This**: I wanted to use Claude Code from my phone: send a message, get a response, run commands on my Mac Mini remotely. The upstream project gave me the bridge, but running an AI agent with `bypassPermissions` on a machine I care about demanded a systematic security approach. Two security audits uncovered 22 findings across 7 attack vectors, all of which were addressed, resulting in 24 hardening layers. Five architectural limitations remain and are documented transparently. This project demonstrates that security work is as much about honest documentation as it is about writing code.
+**Why I Built This**: I wanted to use Claude Code from my phone: send a message, get a response, run commands on my Mac Mini remotely. The upstream project gave me the bridge, but running an AI agent with `bypassPermissions` on a machine I care about demanded a systematic security approach. Two security audits uncovered 22 findings across 7 attack vectors, all of which were addressed, resulting in 24 hardening layers. Six architectural limitations remain and are documented transparently. This project demonstrates that security work is as much about honest documentation as it is about writing code.
 
 ## See Also
 

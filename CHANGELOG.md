@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-19: cross-spawn resolves to the patched 7.1 line
+
+A dependency security release. A running bot does not change, and there are no
+configuration changes.
+
+### Security
+
+- **`cross-spawn` resolves to 7.1.2 instead of 7.0.6.** The package arrives through
+  `@modelcontextprotocol/sdk`, which uses it to start MCP servers. Three advisories
+  cover 7.0.6: GHSA-ghv9-86vm-4v8m (critical, CVSS 9.2), GHSA-m6qr-m48x-3xhh and
+  GHSA-w3gc-668g-rf8f (CVSS 8.1), all command or argument injection on Windows,
+  fixed in 7.1.0 and 7.1.1. The bot targets macOS and Linux, so the Windows-specific
+  advisories do not describe its normal setup, but the lockfile should not carry a
+  known-vulnerable version. The MCP SDK's own range (`^7.0.5`) still allows 7.0.6,
+  so `package.json` gains an `overrides` entry, `"cross-spawn": "^7.1.1"`, and
+  `bun.lock` records it. `bun install --frozen-lockfile` and `bun run typecheck`
+  pass on the tree. `@hono/node-server` 2.1.5 is also flagged (CVSS 5.3) and stays
+  as it is for now.
+
+### Documentation
+
+- **The README counts the entries in `docs/security-limitations.md` as the file
+  lists them.** The document holds eight entries: six open, and two closed ones
+  kept for reference (4 as of 1.3.3, 8 as of 1.3.1). The README said five; the link
+  table now says "6 open architectural limitations with accepted risks, 2 closed
+  ones kept for reference", and the closing paragraph says six remain.
+
 ## [1.4.2] - 2026-11-24: The type check runs on TypeScript 7
 
 A development-tooling release. A running bot does not change, and there are no
@@ -647,7 +674,8 @@ heading, which described a release that shipped four unrelated files.
 - Core architecture: grammY Telegram bot, Claude Agent SDK integration, streaming responses,
   multi-modal input (text, voice, photo, document, video), MCP support
 
-[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.3...HEAD
+[1.4.3]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/fidpa/cc-telegram-bot/compare/v1.3.6...v1.4.0
