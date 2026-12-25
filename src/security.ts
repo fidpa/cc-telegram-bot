@@ -4,18 +4,20 @@
  * Rate limiting, path validation, command safety.
  */
 
-import { resolve, normalize } from "path";
-import { realpathSync } from "fs";
+import { dirname, isAbsolute, join, resolve } from "path";
+import { readlinkSync } from "fs";
 import type { RateLimitBucket } from "./types";
 import {
   ALLOWED_PATHS,
   ALLOWED_TOOLS,
   BLOCKED_PATTERNS,
+  CLAUDE_READ_PATHS,
   DISALLOWED_TOOLS,
   RATE_LIMIT_ENABLED,
   RATE_LIMIT_REQUESTS,
   RATE_LIMIT_WINDOW,
   TEMP_PATHS,
+  WORKING_DIR,
 } from "./config";
 
 // ============== Rate Limiter ==============
@@ -98,42 +100,100 @@ export const rateLimiter = new RateLimiter();
 
 // ============== Path Validation ==============
 
-export function isPathAllowed(path: string): boolean {
-  try {
-    // Expand ~ and resolve to absolute path
-    const expanded = path.replace(/^~/, process.env.HOME || "");
-    const normalized = normalize(expanded);
+/**
+ * Where an absolute path really leads. Unlike realpath this also works for
+ * paths that do not exist yet: a new file behind a link counts as outside.
+ */
+function followLinks(path: string): string {
+  const pending = path.split("/");
+  let current = "/";
+  let links = 0;
 
-    // Try to resolve symlinks (may fail if path doesn't exist yet)
-    let resolved: string;
+  while (pending.length > 0) {
+    const part = pending.shift()!;
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      current = dirname(current);
+      continue;
+    }
+
+    const next = join(current, part);
+    let target: string;
     try {
-      resolved = realpathSync(normalized);
+      target = readlinkSync(next);
     } catch {
-      resolved = resolve(normalized);
+      current = next; // Not a link, or not there yet
+      continue;
     }
 
-    // Always allow temp paths (for bot's own files)
-    for (const tempPath of TEMP_PATHS) {
-      if (resolved.startsWith(tempPath)) {
-        return true;
-      }
-    }
+    if (++links > 40) throw new Error(`Too many links in ${path}`);
+    if (target.startsWith("/")) current = "/";
+    pending.unshift(...target.split("/"));
+  }
 
-    // Check against allowed paths using proper containment
-    for (const allowed of ALLOWED_PATHS) {
-      const allowedResolved = resolve(allowed);
-      if (
-        resolved === allowedResolved ||
-        resolved.startsWith(allowedResolved + "/")
-      ) {
-        return true;
-      }
-    }
+  return current;
+}
 
-    return false;
+/**
+ * Does this path stay inside the allowed directories? Relative paths start in
+ * the working directory, like Claude's own tools.
+ */
+export function isPathAllowed(path: string, alsoAllowed: string[] = []): boolean {
+  try {
+    const expanded = path.replace(/^~/, process.env.HOME || "");
+    const absolute = isAbsolute(expanded) ? expanded : `${WORKING_DIR}/${expanded}`;
+    const roots = [...TEMP_PATHS, ...ALLOWED_PATHS, ...alsoAllowed].map((root) =>
+      followLinks(resolve(root))
+    );
+
+    // "link/../x" means two places, depending on whether the tool shortens the
+    // path before it follows the link. Both have to be inside.
+    return [absolute, resolve(absolute)].every((variant) => {
+      const target = followLinks(variant);
+      return roots.some((root) => target === root || target.startsWith(`${root}/`));
+    });
   } catch {
     return false;
   }
+}
+
+/** The folder a Glob pattern starts in, everything before its first wildcard. */
+function globBase(pattern: string): string {
+  const parts = pattern.split("/");
+  const wildcard = parts.findIndex((part) => /[*?[{]/.test(part));
+  return wildcard === -1 ? pattern : parts.slice(0, wildcard).join("/") || (wildcard > 0 ? "/" : ".");
+}
+
+/** Check where Glob and Grep search. Returns the refused path, or null. */
+function refusedSearchPath(
+  toolName: string,
+  toolInput: Record<string, unknown>
+): string | null {
+  const searchPath = String(toolInput.path || ".");
+  if (!isPathAllowed(searchPath)) return searchPath;
+  if (toolName !== "Glob") return null;
+
+  const pattern = String(toolInput.pattern || "");
+  const base = globBase(pattern);
+  const start = isAbsolute(base) || base.startsWith("~") ? base : `${searchPath}/${base}`;
+  // Behind a wildcard ".." leads to a place that cannot be known in advance
+  const climbs = pattern.slice(base.length).split("/").includes("..");
+  return climbs || !isPathAllowed(start) ? pattern : null;
+}
+
+// ============== Untrusted Content ==============
+
+/**
+ * Mark foreign text as data in a prompt. The random id keeps the text from
+ * ending its own block: whoever wrote it cannot know the closing tag.
+ */
+export function wrapUntrusted(
+  tag: "alert_data" | "user_document" | "user_caption",
+  content: string,
+  attributes = ""
+): string {
+  const id = crypto.randomUUID();
+  return `<${tag} id="${id}"${attributes && ` ${attributes}`}>\n${content}\n</${tag} id="${id}">`;
 }
 
 // ============== Command Safety ==============
@@ -207,6 +267,23 @@ const BLOCKED_REGEX_PATTERNS: Array<[RegExp, string]> = [
   [/\/proc\/[^\s]*\/maps/i, "/proc maps access"],
 ];
 
+// sudo options that take their value as the next word
+const SUDO_OPTION_WITH_VALUE =
+  /^(-[A-Za-z]*[CDghpRrTtUu]|--(user|group|host|prompt|chdir|chroot|role|type|other-user|close-from|command-timeout))$/;
+
+/** Does the command run rm through sudo, with whatever sudo options? */
+function runsSudoRm(command: string): boolean {
+  for (const match of command.matchAll(/\bsudo\s+(?=([^|;&\n]*))/gi)) {
+    const words = match[1]!.split(/\s+/);
+    let i = 0;
+    while (words[i]?.startsWith("-") || /^\w+=/.test(words[i] ?? "")) {
+      i += SUDO_OPTION_WITH_VALUE.test(words[i]!) ? 2 : 1;
+    }
+    if (/^["']?(.*\/)?rm["']?$/.test(words[i] ?? "")) return true;
+  }
+  return false;
+}
+
 export function checkCommandSafety(
   command: string
 ): [safe: boolean, reason: string] {
@@ -226,6 +303,10 @@ export function checkCommandSafety(
     }
   }
 
+  if (runsSudoRm(command)) {
+    return [false, "Blocked: sudo rm (privileged deletion)"];
+  }
+
   // Special handling for rm commands - validate paths
   if (lowerCommand.includes("rm ")) {
     try {
@@ -241,8 +322,9 @@ export function checkCommandSafety(
             return [false, "rm with variable expansion not allowed"];
           }
 
-          // Check if path is allowed
-          if (!isPathAllowed(arg)) {
+          // Relative targets do not count from the working directory here: a
+          // "cd" earlier in the command would make that the wrong place.
+          if (!isPathAllowed(/^[/~]/.test(arg) ? arg : resolve(arg))) {
             return [false, `rm target outside allowed paths: ${arg}`];
           }
         }
@@ -385,27 +467,19 @@ export function checkToolCallSafety(
   }
 
   // L7: file operation paths
-  if (["Read", "Write", "Edit"].includes(toolName)) {
-    const filePath = String(toolInput.file_path || "");
-    if (filePath) {
-      // Reads from temp paths and .claude directories stay allowed: that is
-      // where the bot puts its own downloads and where plan mode reads from.
-      const isTmpRead =
-        toolName === "Read" &&
-        (TEMP_PATHS.some((p) => filePath.startsWith(p)) ||
-          filePath.includes("/.claude/"));
-
-      if (!isTmpRead && !isPathAllowed(filePath)) {
-        return [false, `Access denied: ${filePath}`];
-      }
+  if (["Read", "Write", "Edit", "NotebookEdit"].includes(toolName)) {
+    const filePath = String(toolInput.file_path || toolInput.notebook_path || "");
+    const alsoAllowed = toolName === "Read" ? CLAUDE_READ_PATHS : [];
+    if (filePath && !isPathAllowed(filePath, alsoAllowed)) {
+      return [false, `Access denied: ${filePath}`];
     }
   }
 
   // L7: Glob and Grep search roots
   if (["Glob", "Grep"].includes(toolName)) {
-    const searchPath = String(toolInput.path || "");
-    if (searchPath && !isPathAllowed(searchPath)) {
-      return [false, `Access denied: ${searchPath}`];
+    const refused = refusedSearchPath(toolName, toolInput);
+    if (refused) {
+      return [false, `Access denied: ${refused}`];
     }
   }
 

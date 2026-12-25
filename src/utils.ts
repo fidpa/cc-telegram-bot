@@ -14,6 +14,7 @@ import {
   AUDIT_LOG_MAX_SIZE,
   AUDIT_LOG_MAX_FILES,
   AUDIT_LOG_HMAC_KEY,
+  SECRET_ENV_KEYS,
   TRANSCRIPTION_AVAILABLE,
   TELEGRAM_TOKEN,
   TEMP_DIR,
@@ -26,14 +27,6 @@ import {
 
 // Collect all known secret values at startup for exact-match redaction
 const KNOWN_SECRETS: string[] = [];
-
-// Env vars that contain secrets (values collected once, immutable)
-const SECRET_ENV_KEYS = [
-  "TELEGRAM_BOT_TOKEN",
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "TYPEFULLY_API_KEY",
-];
 
 for (const key of SECRET_ENV_KEYS) {
   const val = process.env[key];
@@ -112,33 +105,22 @@ function sanitizeForLog(text: string): string {
 }
 
 /**
- * Wrap console.error and console.warn to sanitize all log output.
+ * Wrap the console methods to sanitize all log output.
  * Prevents internal paths, stack traces, and secrets from leaking to bot.log.
  */
-const originalConsoleError = console.error.bind(console);
-const originalConsoleWarn = console.warn.bind(console);
-
-console.error = (...args: unknown[]) => {
-  const sanitized = args.map((arg) =>
-    typeof arg === "string"
-      ? sanitizeForLog(arg)
-      : arg instanceof Error
-        ? sanitizeForLog(arg.message)
-        : arg
-  );
-  originalConsoleError(...sanitized);
-};
-
-console.warn = (...args: unknown[]) => {
-  const sanitized = args.map((arg) =>
-    typeof arg === "string"
-      ? sanitizeForLog(arg)
-      : arg instanceof Error
-        ? sanitizeForLog(arg.message)
-        : arg
-  );
-  originalConsoleWarn(...sanitized);
-};
+for (const method of ["log", "info", "debug", "warn", "error"] as const) {
+  const original = console[method].bind(console);
+  console[method] = (...args: unknown[]) => {
+    const sanitized = args.map((arg) =>
+      typeof arg === "string"
+        ? sanitizeForLog(arg)
+        : arg instanceof Error
+          ? sanitizeForLog(arg.message)
+          : arg
+    );
+    original(...sanitized);
+  };
+}
 
 // ============== Audit Logging (SEC-010: Rotation + HMAC) ==============
 

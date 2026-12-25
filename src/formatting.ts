@@ -4,6 +4,8 @@
  * Markdown conversion and tool status display formatting.
  */
 
+import { redactSecrets } from "./utils";
+
 /**
  * Escape HTML special characters.
  */
@@ -182,8 +184,8 @@ function shortenPath(path: string): string {
  */
 function truncate(text: string, maxLen = 60): string {
   if (!text) return "";
-  // Clean up newlines for display
-  const cleaned = text.replace(/\n/g, " ").trim();
+  // Redact before cutting: half a secret would no longer be recognized
+  const cleaned = redactSecrets(text).replace(/\n/g, " ").trim();
   if (cleaned.length <= maxLen) return cleaned;
   return cleaned.slice(0, maxLen) + "...";
 }

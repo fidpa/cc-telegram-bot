@@ -6,8 +6,8 @@
 
 import type { Context } from "grammy";
 import { getSession } from "../session";
-import { ALLOWED_USERS, TEMP_DIR } from "../config";
-import { isAuthorized, rateLimiter } from "../security";
+import { ALLOWED_USERS, TEMP_DIR, ensureTempDir } from "../config";
+import { isAuthorized, rateLimiter, wrapUntrusted } from "../security";
 import { auditLog, auditLogRateLimit, startTypingIndicator } from "../utils";
 import { StreamingState, createStatusCallback } from "./streaming";
 import { handleProcessingError } from "./media-group";
@@ -34,6 +34,7 @@ async function downloadVideo(ctx: Context): Promise<string> {
     `https://api.telegram.org/file/bot${ctx.api.token}/${file.file_path}`
   );
   const buffer = await response.arrayBuffer();
+  ensureTempDir();
   await Bun.write(videoPath, buffer);
 
   return videoPath;
@@ -110,7 +111,7 @@ export async function handleVideo(ctx: Context): Promise<void> {
 
     // Build prompt with video path and content delimiters (SEC-001)
     const prompt = caption
-      ? `Here's a video file at path: ${videoPath}\n\n<user_caption>${caption}</user_caption>`
+      ? `Here's a video file at path: ${videoPath}\n\n${wrapUntrusted("user_caption", caption)}`
       : `I've received a video file at path: ${videoPath}\n\nPlease transcribe it for me.`;
 
     // Set conversation title (if new session)

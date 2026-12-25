@@ -6,8 +6,8 @@
 
 import type { Context } from "grammy";
 import { getSession } from "../session";
-import { ALLOWED_USERS, TEMP_DIR } from "../config";
-import { isAuthorized, rateLimiter } from "../security";
+import { ALLOWED_USERS, TEMP_DIR, ensureTempDir } from "../config";
+import { isAuthorized, rateLimiter, wrapUntrusted } from "../security";
 import { auditLog, auditLogRateLimit, startTypingIndicator } from "../utils";
 import { StreamingState, createStatusCallback } from "./streaming";
 import { createMediaGroupBuffer, handleProcessingError } from "./media-group";
@@ -40,6 +40,7 @@ async function downloadPhoto(ctx: Context): Promise<string> {
     `https://api.telegram.org/file/bot${ctx.api.token}/${file.file_path}`
   );
   const buffer = await response.arrayBuffer();
+  ensureTempDir();
   await Bun.write(photoPath, buffer);
 
   return photoPath;
@@ -64,12 +65,12 @@ async function processPhotos(
   let prompt: string;
   if (photoPaths.length === 1) {
     prompt = caption
-      ? `[Photo: ${photoPaths[0]}]\n\n<user_caption>${caption}</user_caption>`
+      ? `[Photo: ${photoPaths[0]}]\n\n${wrapUntrusted("user_caption", caption)}`
       : `Please analyze this image: ${photoPaths[0]}`;
   } else {
     const pathsList = photoPaths.map((p, i) => `${i + 1}. ${p}`).join("\n");
     prompt = caption
-      ? `[Photos:\n${pathsList}]\n\n<user_caption>${caption}</user_caption>`
+      ? `[Photos:\n${pathsList}]\n\n${wrapUntrusted("user_caption", caption)}`
       : `Please analyze these ${photoPaths.length} images:\n${pathsList}`;
   }
 

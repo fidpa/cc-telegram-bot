@@ -98,7 +98,7 @@ All configuration via environment variables (see [.env.example](.env.example)):
 |----------|----------|-------------|
 | `TELEGRAM_BOT_TOKEN` | Yes | Bot token from @BotFather |
 | `TELEGRAM_ALLOWED_USERS` | Yes | Comma-separated Telegram user IDs |
-| `CLAUDE_WORKING_DIR` | Recommended | Working directory for Claude (loads CLAUDE.md) |
+| `CLAUDE_WORKING_DIR` | Recommended | Working directory for Claude (loads CLAUDE.md). Default: the home directory, which is then not an allowed path itself |
 | `BOT_ID` | Optional | Instance name; all per-instance paths derive from it (default: `cc-telegram-bot`) |
 | `BOT_PERSONA` | Optional | One-line role description at the top of the system prompt (default: admin bot) |
 | `CLAUDE_MODEL` | Optional | Default Claude model (default: `claude-sonnet-5-5`) |
@@ -109,7 +109,7 @@ All configuration via environment variables (see [.env.example](.env.example)):
 | `WHISPER_MODEL_PATH` | Optional | Path to GGML whisper model |
 | `WHISPER_CLI_PATH` | Optional | Path to the `whisper-cli` binary (auto-detected from `PATH`) |
 | `WHISPER_LANGUAGE` | Optional | Whisper language code (default: `de`) |
-| `ALLOWED_PATHS` | Optional | Directories Claude can access (default: working dir, ~/Documents, ~/Downloads, ~/Desktop, ~/.claude) |
+| `ALLOWED_PATHS` | Optional | Directories Claude can access (default: `CLAUDE_WORKING_DIR` if set, ~/Documents, ~/Downloads, ~/Desktop, ~/.claude) |
 | `ALLOWED_TOOLS` | Optional | Comma-separated tool allowlist; unset (default) = the SDK's default tool set |
 | `DISALLOWED_TOOLS` | Optional | Comma-separated tool denylist; unset (default) = nothing blocked |
 | `COST_LIMIT_USD` | Optional | Cumulative USD ceiling per user and calendar month (unset = unlimited; costs are recorded either way) |
@@ -156,7 +156,7 @@ The bot implements defense-in-depth with 24 security layers:
 | 14 | Output Redaction | streaming.ts | Secrets redacted in ALL outbound Telegram messages |
 | 15 | Env-Dump Blocklist | security.ts | `printenv`/`env`/`export -p`/`declare` blocked |
 | 16 | Environment Isolation | index.ts | 7 sensitive env vars deleted from `process.env` |
-| 17 | Log Sanitization | utils.ts | `console.error`/`warn`: home paths, stack traces, secrets redacted |
+| 17 | Log Sanitization | utils.ts | All console output: home paths, stack traces, secrets redacted |
 | 18 | Audit Log Integrity | utils.ts, config.ts | HMAC-SHA256 per entry + automatic log rotation |
 | 19 | Alert Content Tags | alert-socket.ts | `<alert_data>` tags + spoofed prefix stripping |
 | 20 | Alert Rate Limiting | alert-socket.ts | 10 alerts/minute sliding window |
@@ -478,7 +478,7 @@ Contributions welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guideli
 
 **Areas where help is appreciated**:
 - Container-based deployment (Dockerfile for isolated operation)
-- More tests (`test/` covers Markdown conversion, answer delivery and the alert queue so far)
+- More tests (`test/` covers message formatting and delivery, alerts, documents, path checks and startup so far)
 - Additional MCP server examples (calendar, notes, home automation)
 - Multi-language system prompt templates
 - Webhook mode as alternative to long polling

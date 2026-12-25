@@ -8,7 +8,7 @@
  */
 
 import { afterAll, mock } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import * as os from "os";
 import { join } from "path";
 import { fakeQuery } from "./helpers/claude";
@@ -23,14 +23,21 @@ for (const [, name] of envExample.matchAll(/^#? ?([A-Z_]{4,})=/gm)) {
   delete process.env[name!];
 }
 
+// Only this folder is open to Claude, the rest of the home directory is not.
+const workingDir = join(home, "work");
+mkdirSync(workingDir);
+
 Object.assign(process.env, {
   HOME: home,
   BOT_ID: botId,
   TELEGRAM_BOT_TOKEN: "test-token-not-real",
   TELEGRAM_ALLOWED_USERS: "42",
   TELEGRAM_ALLOWED_GROUPS: "-1001",
-  CLAUDE_WORKING_DIR: home,
+  CLAUDE_WORKING_DIR: workingDir,
+  ALLOWED_PATHS: workingDir,
   ALERT_SOCKET_PATH: join(home, "alerts.sock"),
+  ALERT_SOCKET_SECRET: "test-socket-secret",
+  AUDIT_LOG_HMAC_KEY: "test-hmac-key",
   WHISPER_MODE: "off",
 });
 

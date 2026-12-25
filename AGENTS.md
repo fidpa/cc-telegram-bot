@@ -62,7 +62,7 @@ Each message type has a dedicated async handler:
 6. Command blocklist -- regex patterns (40+)
 7. File operation path check (Read/Write/Edit/Glob/Grep)
 8. Safety system prompt (7 anti-injection rules)
-9. Content delimiters (`user_document`/`user_caption`/`alert_data` tags)
+9. Content delimiters (`user_document`/`user_caption`/`alert_data` tags with a random id, `wrapUntrusted()`)
 10. Secret redaction in audit logs
 11. Audit logging (JSON, append-only, 0o600)
 12. Session isolation (per-user)
@@ -70,7 +70,7 @@ Each message type has a dedicated async handler:
 14. Output redaction (all Telegram messages)
 15. Env-dump blocklist (printenv/env/export -p/declare)
 16. Environment isolation (7 env vars deleted from process.env)
-17. Log sanitization (console wrapper)
+17. Log sanitization (wrapper around all console methods)
 18. Audit log integrity (HMAC-SHA256 + rotation)
 19. Alert content tags (`<alert_data>` + spoofed prefix stripping)
 20. Alert rate limiting (10/minute sliding window)
@@ -84,7 +84,7 @@ Each message type has a dedicated async handler:
 All config via `.env` (copy from `.env.example`). Key variables:
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USERS` (required)
 - `TELEGRAM_ALLOWED_GROUPS` -- Whitelisted group IDs for group chat support
-- `CLAUDE_WORKING_DIR` -- Working directory for Claude
+- `CLAUDE_WORKING_DIR` -- Working directory for Claude (default: home directory, which is then not an allowed path)
 - `ALLOWED_PATHS` -- Directories Claude can access
 - `ALLOWED_TOOLS`, `DISALLOWED_TOOLS` -- Tool allow/deny lists (both empty by default; see the Tool Control section in `README.md`)
 - `COST_LIMIT_USD` -- Cumulative USD ceiling per user and calendar month (unset = unlimited)
@@ -114,6 +114,12 @@ instances can coexist on one machine:
 
 **Adding a message handler**: Create in `handlers/`, export from `index.ts`, register in `index.ts` with appropriate filter.
 
+**Foreign text in prompts**: Wrap anything a user, a document or an alert supplies with `wrapUntrusted()` from `security.ts`, never with hand-written tags.
+
+**Secrets**: A new secret variable goes into `SECRET_ENV_KEYS` in `config.ts`. Redaction and environment isolation both read that list.
+
+**Downloads**: Call `ensureTempDir()` before writing to `TEMP_DIR`.
+
 **Streaming pattern**: All handlers use `createStatusCallback()` from `streaming.ts` and `session.sendMessageStreaming()` for live updates.
 
 **Writing files**: When the next step reads the file or reports success, the write must be finished first. Use `writeFileSync` in synchronous functions and `await Bun.write` in async ones, never a bare `Bun.write(...)`: it returns a promise, so a following `Bun.spawnSync` can read an incomplete file, and a failed write escapes the surrounding `try/catch`.
@@ -126,7 +132,7 @@ instances can coexist on one machine:
 
 `bun run test` runs the tests in `test/`, and so does the `test` job in `.github/workflows/lint.yml`. The other seven CI jobs (type check, ShellCheck, plist parse, config docs, Markdown links, changelog links, gitleaks) check no runtime behavior.
 
-The tests cover only part of the code: Markdown conversion (`formatting.test.ts`), delivery of answers to the chat (`streaming.test.ts`) and the alert queue (`alert-queue.test.ts`). A green run says nothing about the rest.
+The tests cover only part of the code: Markdown conversion (`formatting.test.ts`), delivery of answers to the chat (`streaming.test.ts`), alerts (`alert-queue.test.ts`, `alert-messages.test.ts`), documents and archives (`documents.test.ts`), path and `rm` checks (`security.test.ts`), the list of secrets (`secrets.test.ts`) and what is decided at startup (`startup.test.ts`, each case in its own process). A green run says nothing about the rest.
 
 - Every change to behavior brings a test that fails on the code before the change. Check that it does, and that it fails on the assertion you mean.
 - `test/setup.ts` is preloaded through `bunfig.toml`. It drops every setting named in `.env.example`, moves the home directory to a temporary one and replaces the Agent SDK. A test therefore never touches an installed bot, even in a checkout with a filled `.env`. Keep it that way: no network, no real Claude CLI, no fixed paths.

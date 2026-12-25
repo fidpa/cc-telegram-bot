@@ -5,7 +5,7 @@
 import type { Context } from "grammy";
 import { unlinkSync } from "fs";
 import { getSession } from "../session";
-import { ALLOWED_USERS, TEMP_DIR, TRANSCRIPTION_AVAILABLE } from "../config";
+import { ALLOWED_USERS, TEMP_DIR, TRANSCRIPTION_AVAILABLE, ensureTempDir } from "../config";
 import { CostLimitError } from "../cost";
 import {
   isAuthorized,
@@ -78,6 +78,7 @@ export async function handleVoice(ctx: Context): Promise<void> {
       `https://api.telegram.org/file/bot${ctx.api.token}/${file.file_path}`
     );
     const buffer = await downloadRes.arrayBuffer();
+    ensureTempDir();
     await Bun.write(voicePath, buffer);
 
     // 7. Transcribe

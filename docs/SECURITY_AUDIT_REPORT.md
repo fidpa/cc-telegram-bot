@@ -96,7 +96,7 @@ Redaction operates on two levels:
 
 ## Log Sanitization (SEC-009)
 
-All `console.error` and `console.warn` calls are automatically sanitized before reaching the log file:
+All console output is automatically sanitized before reaching the log file:
 
 | Transformation | Before | After |
 |---------------|--------|-------|
@@ -174,7 +174,7 @@ Rotation: `audit.log` -> `audit.log.1` -> `audit.log.2` -> ... -> `audit.log.5` 
 | 14 | **Output Redaction** | streaming.ts | Secrets in ALL Telegram messages redacted |
 | 15 | **Env-Dump Blocklist** | security.ts | printenv/env/export -p/declare blocked |
 | 16 | **Environment Isolation** | index.ts | 7 sensitive env vars deleted from process.env |
-| 17 | **Log Sanitization (SEC-009)** | utils.ts | console.error/warn: home paths, stack traces, secrets redacted |
+| 17 | **Log Sanitization (SEC-009)** | utils.ts | All console output: home paths, stack traces, secrets redacted |
 | 18 | **Audit Log Integrity (SEC-010)** | utils.ts, config.ts | HMAC-SHA256 per entry + automatic log rotation |
 | 19 | **Alert Content Tags (SEC-F1)** | alert-socket.ts | `<alert_data>` tags + spoofed prefix stripping |
 | 20 | **Alert Rate Limiting (SEC-F3)** | alert-socket.ts | 10 alerts/minute sliding window |

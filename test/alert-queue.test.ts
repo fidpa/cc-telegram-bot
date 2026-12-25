@@ -1,22 +1,17 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { startAlertSocket } from "../src/alert-socket";
-import { ALERT_SOCKET_PATH, ALERT_USER_ID } from "../src/config";
+import { ALERT_SOCKET_PATH, ALERT_SOCKET_SECRET, ALERT_USER_ID } from "../src/config";
 import { handleAlert } from "../src/handlers/commands";
 import { getSession } from "../src/session";
 import { answer, claude, text, turn } from "./helpers/claude";
+import { skipRateLimitWindow } from "./helpers/clock";
 import { fakeChat, type FakeChat } from "./helpers/telegram";
-
-// The rate limit counts per minute. Each test starts in a later minute, so
-// that it does not inherit the count of the one before.
-let clockOffset = 0;
-const realNow = Date.now;
-const clock = spyOn(Date, "now").mockImplementation(() => realNow() + clockOffset);
 
 let group: FakeChat;
 let stopSocket: () => void;
 
 beforeEach(() => {
-  clockOffset += 120_000;
+  skipRateLimitWindow();
   claude.prompts.length = 0;
   claude.reply = () => answer("Checked.");
   group = fakeChat({ chatId: -1001 });
@@ -33,7 +28,8 @@ async function sendAlert(message: string): Promise<void> {
     unix: ALERT_SOCKET_PATH,
     socket: { data() {} },
   });
-  socket.write(JSON.stringify({ type: "disk", message }) + "\n");
+  const alert = { type: "disk", message, secret: ALERT_SOCKET_SECRET };
+  socket.write(JSON.stringify(alert) + "\n");
   socket.end();
 }
 
@@ -97,7 +93,7 @@ test("an alert during /alert waits and is then answered, as is the next one", as
 
 test("the first alert of the day waits for a running /alert too", async () => {
   // A day later than the previous tests, so the alert session starts over.
-  const tomorrow = new Date(realNow() + 86_400_000).toISOString();
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
   const iso = spyOn(Date.prototype, "toISOString").mockReturnValue(tomorrow);
   try {
     const manual = startManualAlert();
@@ -171,8 +167,4 @@ test("more than ten alerts in a minute still hit the rate limit", async () => {
   await until(() => group.visible().length === 10, "ten answers");
   await Bun.sleep(100);
   expect(group.visible()).toHaveLength(10);
-});
-
-test("the mocked clock is what the rate limit reads", () => {
-  expect(clock).toHaveBeenCalled();
 });

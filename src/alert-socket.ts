@@ -27,7 +27,8 @@ interface SocketData {
 import { ALERT_SOCKET_PATH, ALERT_SOCKET_SECRET, ALERT_USER_ID, ALLOWED_GROUP_IDS, DAILY_LOG_DIR } from "./config";
 import { getSession } from "./session";
 import { StreamingState } from "./handlers/streaming";
-import { auditLog } from "./utils";
+import { auditLog, redactSecrets } from "./utils";
+import { wrapUntrusted } from "./security";
 import { insertAlert, markProcessed } from "./alert-db";
 import { unlinkSync } from "fs";
 
@@ -87,10 +88,17 @@ function formatAlertPrompt(alert: AlertPayload): string {
   return [
     "[ALERT] New system alert received.",
     "",
-    "<alert_data>",
-    ...alertDataLines,
-    "</alert_data>",
+    wrapUntrusted("alert_data", alertDataLines.join("\n")),
   ].join("\n");
+}
+
+/** SEC-F1: Only /alert may carry its prefix, no field of a socket alert may. */
+function stripManualPrefix<T extends Record<string, string | undefined>>(fields: T): T {
+  const clean = Object.entries(fields).map(([key, value]) => [
+    key,
+    value?.replace(/\[\s*MANUAL\s+via\s+\/alert\s*\]/gi, "[SPOOFED-PREFIX-REMOVED]"),
+  ]);
+  return Object.fromEntries(clean) as T;
 }
 
 /**
@@ -338,7 +346,7 @@ function createAlertStatusCallback(
   return async (statusType: string, content: string, segmentId?: number) => {
     try {
       if (statusType === "tool") {
-        const toolMsg = await bot.api.sendMessage(chatId, content, {
+        const toolMsg = await bot.api.sendMessage(chatId, redactSecrets(content), {
           parse_mode: "HTML",
         });
         state.toolMessages.push(toolMsg);
@@ -349,14 +357,13 @@ function createAlertStatusCallback(
         // blocked tool call or a refused request would have reached the group
         // as silence, while markProcessed() recorded the alert as handled.
         const { escapeHtml } = await import("./formatting");
-        const { redactSecrets } = await import("./utils");
         await bot.api.sendMessage(chatId, escapeHtml(redactSecrets(content)), {
           parse_mode: "HTML",
         });
       } else if (statusType === "segment_end" && segmentId !== undefined && content) {
         const { convertMarkdownToHtml } = await import("./formatting");
-        const { redactSecrets } = await import("./utils");
-        const formatted = convertMarkdownToHtml(redactSecrets(content));
+        const safe = redactSecrets(content);
+        const formatted = convertMarkdownToHtml(safe);
 
         // Split if too long (4096 Telegram limit)
         const LIMIT = 4000;
@@ -364,7 +371,7 @@ function createAlertStatusCallback(
           try {
             await bot.api.sendMessage(chatId, formatted, { parse_mode: "HTML" });
           } catch {
-            await bot.api.sendMessage(chatId, content);
+            await bot.api.sendMessage(chatId, safe);
           }
         } else {
           for (let i = 0; i < formatted.length; i += LIMIT) {
@@ -444,19 +451,15 @@ export function startAlertSocket(bot: Bot): () => void {
             return;
           }
 
-          // SEC-F1: Strip spoofed manual prefix from alert messages
-          let message = alert.message;
-          if (message.includes("[MANUAL via /alert]")) {
-            console.warn("[ALERT] Stripped spoofed manual prefix from alert message");
-            message = message.replaceAll("[MANUAL via /alert]", "[SPOOFED-PREFIX-REMOVED]");
-          }
+          // The secret has done its job, it goes neither into the DB nor the queue
+          const { secret: _s, ...received } = alert;
+          const alertData = stripManualPrefix(received);
 
-          // Persist to alert history DB before queuing (strip secret — defense-in-depth)
-          const { secret: _s, ...alertData } = alert;
-          const dbId = insertAlert({ ...alertData, message });
+          // Persist to alert history DB before queuing
+          const dbId = insertAlert(alertData);
 
           // SEC-F11: Enqueue instead of direct processing (prevents alert loss)
-          enqueueAlert(bot, { ...alert, message, _dbId: dbId }).catch((err) => {
+          enqueueAlert(bot, { ...alertData, _dbId: dbId }).catch((err) => {
             console.error("[ALERT] Async processing error:", err);
           });
         } catch (error) {

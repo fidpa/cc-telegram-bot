@@ -7,10 +7,11 @@
 
 import type { Context } from "grammy";
 import { getSession } from "../session";
-import { ALLOWED_USERS, TEMP_DIR } from "../config";
+import { ALLOWED_USERS, TEMP_DIR, ensureTempDir } from "../config";
 import {
   isAuthorized,
   rateLimiter,
+  wrapUntrusted,
 } from "../security";
 import { auditLog, auditLogRateLimit, startTypingIndicator } from "../utils";
 import { StreamingState, createStatusCallback } from "./streaming";
@@ -62,6 +63,7 @@ const MAX_ARCHIVE_CONTENT = 50000;
 
 // Max extracted archive size (100MB - zip bomb protection)
 const MAX_EXTRACTED_SIZE = 100 * 1024 * 1024;
+const DISK_BLOCK_SIZE = 4096;
 
 // Create document-specific media group buffer
 const documentBuffer = createMediaGroupBuffer({
@@ -94,6 +96,7 @@ async function downloadDocument(ctx: Context): Promise<string> {
     `https://api.telegram.org/file/bot${ctx.api.token}/${file.file_path}`
   );
   const buffer = await response.arrayBuffer();
+  ensureTempDir();
   await Bun.write(docPath, buffer);
 
   return docPath;
@@ -151,6 +154,32 @@ function getArchiveExtension(fileName: string): string {
 }
 
 /**
+ * Refuse an archive that would take up more than MAX_EXTRACTED_SIZE (zip bomb
+ * protection M4). The sizes in its headers can be forged, so this unpacks into
+ * a counter instead of trusting them. It stops at the limit and writes nothing.
+ */
+async function assertExtractedSize(archivePath: string, ext: string): Promise<void> {
+  const limit = MAX_EXTRACTED_SIZE + 1;
+  const isZip = ext === ".zip";
+  const unpacked = isZip
+    ? Bun.$`unzip -p ${archivePath} | head -c ${limit} | wc -c`
+    : ext === ".tar"
+      ? Bun.$`head -c ${limit} ${archivePath} | wc -c`
+      : Bun.$`gzip -dc ${archivePath} | head -c ${limit} | wc -c`;
+  const bytes = parseInt(await unpacked.quiet().text(), 10);
+  const tooLarge = new Error("Archive too large when extracted (possible zip bomb)");
+  // Compared this way round, a count that could not be read is refused too
+  if (!(bytes <= MAX_EXTRACTED_SIZE)) throw tooLarge;
+
+  // Even an empty file or a single byte takes a block on disk
+  const list = isZip
+    ? Bun.$`unzip -l ${archivePath}`
+    : Bun.$`tar -tf ${archivePath}`;
+  const entries = (await list.quiet().text()).split("\n").length;
+  if (entries * DISK_BLOCK_SIZE > MAX_EXTRACTED_SIZE) throw tooLarge;
+}
+
+/**
  * Extract an archive to a temp directory.
  */
 async function extractArchive(
@@ -158,6 +187,9 @@ async function extractArchive(
   fileName: string
 ): Promise<string> {
   const ext = getArchiveExtension(fileName);
+  if (!ext) throw new Error(`Unknown archive type: ${fileName}`);
+  await assertExtractedSize(archivePath, ext);
+
   const extractDir = `${TEMP_DIR}/archive_${Date.now()}`;
   await Bun.$`mkdir -p ${extractDir}`;
 
@@ -173,29 +205,13 @@ async function extractArchive(
     }
     // Extract preserving directory structure (-o: overwrite)
     await Bun.$`unzip -q -o ${archivePath} -d ${extractDir}`.quiet();
-  } else if (ext === ".tar" || ext === ".tar.gz" || ext === ".tgz") {
+  } else {
     // --no-same-permissions: prevent SUID, --no-absolute-names: prevent path traversal
     await Bun.$`tar --no-same-permissions --no-absolute-names -xf ${archivePath} -C ${extractDir}`.quiet();
-  } else {
-    throw new Error(`Unknown archive type: ${ext}`);
   }
 
   // Remove symlinks to prevent path traversal (SEC-007)
   await Bun.$`find ${extractDir} -type l -delete`.quiet();
-
-  // Check extracted size (zip bomb protection M4)
-  try {
-    const duResult = await Bun.$`du -sk ${extractDir}`.quiet();
-    const extractedSizeKB = parseInt(duResult.text().split("\t")[0] || "0", 10);
-    const extractedSize = extractedSizeKB * 1024;
-    if (extractedSize > MAX_EXTRACTED_SIZE) {
-      await Bun.$`rm -rf ${extractDir}`.quiet();
-      throw new Error("Archive too large when extracted (possible zip bomb)");
-    }
-  } catch (error) {
-    if (String(error).includes("zip bomb")) throw error;
-    // du failed - continue with caution
-  }
 
   return extractDir;
 }
@@ -297,11 +313,15 @@ async function processArchive(
         ? contents.map((c) => `--- ${c.name} ---\n${c.content}`).join("\n\n")
         : "(no readable text files)";
 
-    const wrappedContent = `<user_document name="${escapeXmlAttr(fileName)}" type="archive">\nFile tree (${tree.length} files):\n${treeStr}\n\nExtracted contents:\n${contentsStr}\n</user_document>`;
+    const wrappedContent = wrapUntrusted(
+      "user_document",
+      `File tree (${tree.length} files):\n${treeStr}\n\nExtracted contents:\n${contentsStr}`,
+      `name="${escapeXmlAttr(fileName)}" type="archive"`
+    );
 
     const prompt = caption
-      ? `${wrappedContent}\n\n<user_caption>${caption}</user_caption>`
-      : `Please analyze this archive (${fileName}):\n\n${wrappedContent}`;
+      ? `${wrappedContent}\n\n${wrapUntrusted("user_caption", caption)}`
+      : `Please analyze this archive:\n\n${wrappedContent}`;
 
     // Set conversation title (if new session)
     if (!session.isActive) {
@@ -357,6 +377,10 @@ async function processArchive(
   }
 }
 
+function wrapDocument(doc: { name: string; content: string }): string {
+  return wrapUntrusted("user_document", doc.content, `name="${escapeXmlAttr(doc.name)}"`);
+}
+
 /**
  * Process documents with Claude.
  */
@@ -376,19 +400,16 @@ async function processDocuments(
   let prompt: string;
   if (documents.length === 1) {
     const doc = documents[0]!;
-    const wrappedContent = `<user_document name="${escapeXmlAttr(doc.name)}">\n${doc.content}\n</user_document>`;
+    const wrappedContent = wrapDocument(doc);
     prompt = caption
-      ? `${wrappedContent}\n\n<user_caption>${caption}</user_caption>`
-      : `Please analyze this document (${doc.name}):\n\n${wrappedContent}`;
+      ? `${wrappedContent}\n\n${wrapUntrusted("user_caption", caption)}`
+      : `Please analyze this document:\n\n${wrappedContent}`;
   } else {
     const docList = documents
-      .map(
-        (d) =>
-          `<user_document name="${escapeXmlAttr(d.name)}">\n${d.content}\n</user_document>`
-      )
+      .map(wrapDocument)
       .join("\n\n");
     prompt = caption
-      ? `${documents.length} Documents:\n\n${docList}\n\n<user_caption>${caption}</user_caption>`
+      ? `${documents.length} Documents:\n\n${docList}\n\n${wrapUntrusted("user_caption", caption)}`
       : `Please analyze these ${documents.length} documents:\n\n${docList}`;
   }
 

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25: File access, secrets and foreign text are guarded more tightly
+
+A security release. One default changes: without `CLAUDE_WORKING_DIR`, the home directory
+is no longer open to Claude's file tools. Installations that set the variable keep their
+paths. If `ALLOWED_PATHS` is set, it should include the working directory, otherwise
+searches without a path are refused.
+
+### Changed
+
+- **Without `CLAUDE_WORKING_DIR` the home directory is no longer an allowed path.** Claude
+  still starts there, but its file tools only reach Documents, Downloads, Desktop and
+  `.claude`. The bot says so at startup. To open other folders, set `CLAUDE_WORKING_DIR`
+  or `ALLOWED_PATHS` (`src/config.ts`)
+
+### Security
+
+- **The path check looks at the real target.** Links and `..` are resolved also for files
+  that do not exist yet, `NotebookEdit` and the start folder of `Glob` patterns are
+  checked, and `Glob` and `Grep` without a path count as searching the working directory.
+  Outside `ALLOWED_PATHS` only `~/.claude/plans` and `~/.claude/projects` stay readable,
+  no longer every folder named `.claude`. An entry in `ALLOWED_PATHS` may be a link itself
+  (`src/security.ts`)
+- **The bot token stays out of the log when Telegram is not reachable.** The bot now
+  reports a failed start in one line, with the reason and without the request URL.
+  Uncaught errors and every console method go through the log sanitization
+  (`src/index.ts`, `src/utils.ts`)
+- **Alert messages are redacted on every path**, tool status lines and the plain-text
+  fallback included. Tool lines are redacted before they are shortened
+  (`src/alert-socket.ts`, `src/formatting.ts`)
+- **`ALERT_SOCKET_SECRET` and `AUDIT_LOG_HMAC_KEY` are redacted** like the other secrets.
+  Redaction and environment isolation now share one list (`src/config.ts`)
+- **Text from alerts, documents and captions cannot end its own block.** The tags around
+  it carry a random id, file names appear only inside the tags, and the prefix of `/alert`
+  is removed from every field of an alert
+- **Downloads are readable by the bot's user only.** `/tmp/<BOT_ID>/` gets mode 0700. The
+  bot does not start if that folder is a link or belongs to another user
+- **The 100 MB limit for archives applies before anything is unpacked.** The bot measures
+  the real content instead of trusting the sizes in the archive
+  (`src/handlers/document.ts`)
+- **`sudo rm` is blocked**, as `SECURITY.md` states, also with sudo options in between
+
 ## [1.4.4] - 2026-12-25: Short answers, code and alerts arrive as intended
 
 A bug-fix release for three cases in which the chat showed nothing or something wrong.
@@ -704,7 +745,8 @@ heading, which described a release that shipped four unrelated files.
 - Core architecture: grammY Telegram bot, Claude Agent SDK integration, streaming responses,
   multi-modal input (text, voice, photo, document, video), MCP support
 
-[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.4...HEAD
+[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.4...v1.5.0
 [1.4.4]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.1...v1.4.2

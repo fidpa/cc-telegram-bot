@@ -4,9 +4,9 @@
  * Control Claude Code from your phone via Telegram.
  */
 
-import { Bot } from "grammy";
+import { Bot, HttpError } from "grammy";
 import { run, sequentialize } from "@grammyjs/runner";
-import { TELEGRAM_TOKEN, WORKING_DIR, ALLOWED_USERS, ALLOWED_GROUP_IDS, RESTART_FILE, ALERT_SOCKET_PATH } from "./config";
+import { TELEGRAM_TOKEN, WORKING_DIR, ALLOWED_USERS, ALLOWED_GROUP_IDS, RESTART_FILE, ALERT_SOCKET_PATH, stripSecretsFromEnv } from "./config";
 import { startAlertSocket } from "./alert-socket";
 import { initAlertDb, closeAlertDb } from "./alert-db";
 import { unlinkSync, readFileSync, existsSync } from "fs";
@@ -30,19 +30,22 @@ import {
   handleCallback,
 } from "./handlers";
 
+// Bun prints an uncaught error itself, past the sanitizing console methods in
+// utils.ts, and a failed request to Telegram carries the URL with the token.
+process.on("uncaughtException", (error) => {
+  console.error("Uncaught exception:", error);
+  process.exit(1);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled rejection:", reason);
+  process.exit(1);
+});
+
 // Create bot instance
 const bot = new Bot(TELEGRAM_TOKEN);
 
-// F8 + SEC-F9: Environment isolation — strip secrets Claude doesn't need.
-// grammY stores the token internally; Claude's child process shouldn't inherit it.
-// ANTHROPIC_API_KEY is intentionally kept — required by the Agent SDK.
-delete process.env.TELEGRAM_BOT_TOKEN;
-delete process.env.TELEGRAM_ALLOWED_USERS;
-delete process.env.TELEGRAM_ALLOWED_GROUPS;
-delete process.env.ALERT_SOCKET_SECRET;
-delete process.env.AUDIT_LOG_HMAC_KEY;
-delete process.env.OPENAI_API_KEY;
-delete process.env.TYPEFULLY_API_KEY;
+// Environment isolation (Layer 16)
+stripSecretsFromEnv();
 
 // F6: Group Chat Protection with Whitelist
 // Private chats: always allowed
@@ -198,7 +201,12 @@ console.log(`Allowed groups: ${ALLOWED_GROUP_IDS.length}`);
 console.log("Starting bot...");
 
 // Get bot info first
-const botInfo = await bot.api.getMe();
+const botInfo = await bot.api.getMe().catch((error: unknown) => {
+  // The network reason sits in an inner error
+  const reason = error instanceof HttpError ? error.error : "";
+  console.error("Telegram is not reachable:", error, reason);
+  process.exit(1);
+});
 console.log(`Bot started: @${botInfo.username}`);
 
 // Check for pending restart message to update

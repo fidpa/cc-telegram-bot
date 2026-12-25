@@ -126,7 +126,7 @@ which is why the hook fails closed: anything thrown inside it still denies.
 
 **Residual risk:** A sub-agent still inherits the parent's unrestricted access
 for everything the checks do not cover -- the blocklist is string matching, and
-tools other than `Bash`/`Read`/`Write`/`Edit`/`Glob`/`Grep` are only subject to
+tools other than `Bash`/`Read`/`Write`/`Edit`/`NotebookEdit`/`Glob`/`Grep` are only subject to
 the allow/deny lists. Listing `Task` in `DISALLOWED_TOOLS` removes the sub-agent
 layer entirely and remains the stronger setting where that is acceptable.
 

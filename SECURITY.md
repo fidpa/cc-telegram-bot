@@ -110,7 +110,7 @@ File operations are restricted to explicitly allowed directories.
 
 ```
 Default allowed paths:
-- CLAUDE_WORKING_DIR
+- CLAUDE_WORKING_DIR (only if set)
 - ~/Documents
 - ~/Downloads
 - ~/Desktop
@@ -119,14 +119,18 @@ Default allowed paths:
 
 Customize via `ALLOWED_PATHS` (comma-separated).
 
+Without `CLAUDE_WORKING_DIR` Claude starts in the home directory, but the home
+directory itself is not an allowed path. The bot says so at startup.
+
 **Validation uses proper path containment checks:**
-- Symlinks are resolved before checking
+- Symlinks are resolved before checking, also in the path to a file that does not exist yet
 - Path traversal attacks (`../`) are prevented
+- `Read`, `Write`, `Edit` and `NotebookEdit` are checked, and the folder in which `Glob` and `Grep` search
 - Only exact directory matches are allowed
 
-**Exception for temp files:**
-- Reading from `/tmp/telegram-bot/` and `/private/tmp/telegram-bot/` is allowed
-- This enables handling of Telegram-downloaded files (scoped to bot's own directory)
+**Always allowed, whatever `ALLOWED_PATHS` says:**
+- `/tmp/<BOT_ID>/`, the bot's own folder for files downloaded from Telegram
+- Reading `~/.claude/plans` and `~/.claude/projects`, where Claude Code keeps its plans and long tool results. `projects` also holds the transcripts of other Claude Code sessions of the same user
 
 ### Layer 5: Command Blocklist (String Patterns)
 
@@ -136,7 +140,7 @@ Customize via `ALLOWED_PATHS` (comma-separated).
 |---------|--------|
 | `rm -rf /` | System destruction |
 | `rm -rf ~` | Home directory wipe |
-| `sudo rm` | Privileged deletion |
+| `sudo rm` | Privileged deletion, also with sudo options in between |
 | `:(){ :\|:& };:` | Fork bomb |
 | `> /dev/sd` | Disk overwrite |
 | `mkfs.` | Filesystem formatting |
@@ -166,7 +170,7 @@ Claude receives a safety prompt that instructs it to:
 
 ### Layer 9: Content Delimiters
 
-User-uploaded content is wrapped in `<user_document>` and `<user_caption>` tags. Alert data from the socket is wrapped in `<alert_data>` tags. These delimiters instruct Claude to treat enclosed content as data rather than commands.
+User-uploaded content is wrapped in `<user_document>` and `<user_caption>` tags. Alert data from the socket is wrapped in `<alert_data>` tags. These delimiters instruct Claude to treat enclosed content as data rather than commands. Every block carries a random id in its opening and closing tag, so that text inside it cannot end the block.
 
 ### Layer 10: Secret Redaction (Logs)
 
@@ -195,6 +199,7 @@ Each user gets their own Claude session instance. Sessions cannot interact with 
 
 - Data directory (`~/.cc-telegram-bot/`): mode 0o700 (owner only)
 - Audit log: mode 0o600 (owner read/write only)
+- Downloads (`/tmp/<BOT_ID>/`): mode 0o700. The bot does not start if the folder is a link or belongs to another user
 - SQLite database (`alerts.db`): mode 0o600 on creation. It holds alert history
   and, since the per-user cost cap was added, the `user_costs` table -- Telegram
   user IDs with their monthly spend. Same file, same permissions, no new
@@ -209,6 +214,9 @@ Patterns detected:
 - OpenAI keys (`sk-proj-*`)
 - Generic API keys (`sk-*`)
 - Telegram bot tokens (numeric:alphanumeric format)
+
+Known secrets are the values of the bot token, `ALERT_SOCKET_SECRET`,
+`AUDIT_LOG_HMAC_KEY` and the API keys at startup, from 8 characters on.
 
 ### Layer 15: Env-Dump Blocklist
 
@@ -231,7 +239,7 @@ Note: `ANTHROPIC_API_KEY` is intentionally kept -- required by the Agent SDK.
 
 ### Layer 17: Log Sanitization
 
-All `console.error` and `console.warn` calls are wrapped to automatically redact:
+All console output (`log`, `info`, `debug`, `warn`, `error`) is wrapped, and uncaught errors go through it, to automatically redact:
 - Home directory paths (replaced with `~`)
 - Deep `node_modules` stack traces (truncated)
 - Secret patterns (replaced with `[REDACTED:*]`)
@@ -242,7 +250,7 @@ Every audit log entry receives an HMAC-SHA256 signature. Tampering with log entr
 
 ### Layer 19: Alert Content Tags (SEC-F1)
 
-Alert payloads from the Unix socket are wrapped in `<alert_data>` tags with explicit instructions to Claude to treat the content as data, not as instructions. The `[MANUAL via /alert]` prefix is stripped from socket alerts to prevent spoofing the manual command mode.
+Alert payloads from the Unix socket are wrapped in `<alert_data>` tags with explicit instructions to Claude to treat the content as data, not as instructions. The `[MANUAL via /alert]` prefix is stripped from every field of a socket alert to prevent spoofing the manual command mode.
 
 ### Layer 20: Alert Rate Limiting (SEC-F3)
 

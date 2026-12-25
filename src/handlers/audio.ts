@@ -8,11 +8,12 @@
 import type { Context } from "grammy";
 import { unlinkSync } from "fs";
 import { getSession } from "../session";
-import { ALLOWED_USERS, TEMP_DIR, TRANSCRIPTION_AVAILABLE } from "../config";
+import { ALLOWED_USERS, TEMP_DIR, TRANSCRIPTION_AVAILABLE, ensureTempDir } from "../config";
 import { CostLimitError } from "../cost";
 import {
   isAuthorized,
   rateLimiter,
+  wrapUntrusted,
 } from "../security";
 import {
   auditLog,
@@ -98,7 +99,7 @@ export async function processAudioFile(
 
     // Build prompt: transcript + optional caption (SEC-001)
     const prompt = caption
-      ? `${transcript}\n\n<user_caption>${caption}</user_caption>`
+      ? `${transcript}\n\n${wrapUntrusted("user_caption", caption)}`
       : transcript;
 
     // Set conversation title (if new session)
@@ -201,6 +202,7 @@ export async function handleAudio(ctx: Context): Promise<void> {
       `https://api.telegram.org/file/bot${ctx.api.token}/${file.file_path}`
     );
     const buffer = await response.arrayBuffer();
+    ensureTempDir();
     await Bun.write(audioPath, buffer);
   } catch (error) {
     console.error("Failed to download audio:", error);
