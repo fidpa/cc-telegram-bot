@@ -47,6 +47,8 @@ let alertRateWindowStart = Date.now();
 const ALERT_QUEUE_MAX = 20;
 const alertQueue: InternalAlert[] = [];
 let alertProcessing = false;
+// How often a waiting alert checks whether /alert has released the session
+const ALERT_BUSY_POLL_MS = 250;
 
 // SEC-F8: Runtime validation for alert payloads (replaces bare type assertion)
 const AlertPayloadSchema = z.object({
@@ -170,6 +172,7 @@ function formatEodReportPrompt(): string {
 
 /**
  * Process an alert through Claude and send the response to the Telegram group.
+ * Only drainAlertQueue() calls this, with the alert session reserved.
  */
 async function processAlert(bot: Bot, alert: InternalAlert): Promise<void> {
   const groupId = ALLOWED_GROUP_IDS[0];
@@ -225,15 +228,6 @@ async function processAlert(bot: Bot, alert: InternalAlert): Promise<void> {
         }
       }
     }
-  } else if (session.isRunning) {
-    // SEC-F11: Queue alert instead of waiting 60s and dropping
-    if (alertQueue.length >= ALERT_QUEUE_MAX) {
-      console.warn(`[ALERT] Queue full (${ALERT_QUEUE_MAX}), dropping oldest alert`);
-      alertQueue.shift();
-    }
-    alertQueue.push(alert);
-    console.log(`[ALERT] Queued: ${alert.type} (${alertQueue.length} pending)`);
-    return;
   }
 
   // If session was resumed, we may need to fall back to a fresh session
@@ -285,32 +279,50 @@ async function processAlert(bot: Bot, alert: InternalAlert): Promise<void> {
 }
 
 /**
- * SEC-F11: Enqueue an alert for processing.
- * Processes immediately if idle, otherwise queues. Drains queue after each alert.
+ * SEC-F11: Enqueue an alert. Processing starts right away if nothing is in
+ * progress, otherwise the alert waits for its turn.
  */
 async function enqueueAlert(bot: Bot, alert: InternalAlert): Promise<void> {
-  if (alertProcessing) {
-    if (alertQueue.length >= ALERT_QUEUE_MAX) {
-      console.warn(`[ALERT] Queue full (${ALERT_QUEUE_MAX}), dropping oldest alert`);
-      alertQueue.shift();
-    }
-    alertQueue.push(alert);
-    console.log(`[ALERT] Queued: ${alert.type} (${alertQueue.length} pending)`);
-    return;
+  if (alertQueue.length >= ALERT_QUEUE_MAX) {
+    console.warn(`[ALERT] Queue full (${ALERT_QUEUE_MAX}), dropping oldest alert`);
+    alertQueue.shift();
   }
+  alertQueue.push(alert);
+  console.log(`[ALERT] Queued: ${alert.type} (${alertQueue.length} pending)`);
 
+  if (alertProcessing) return;
   alertProcessing = true;
   try {
-    await processAlert(bot, alert);
+    await drainAlertQueue(bot);
+  } finally {
+    alertProcessing = false;
+  }
+}
 
-    // Drain queued alerts
-    while (alertQueue.length > 0) {
+/**
+ * Process queued alerts one at a time.
+ *
+ * /alert uses the same Claude session, so an alert stays in the queue until
+ * that session is free. The session is reserved in the same step as the check,
+ * without an await in between, so /alert cannot take it at the same moment.
+ */
+async function drainAlertQueue(bot: Bot): Promise<void> {
+  const session = getSession(ALERT_USER_ID);
+
+  while (alertQueue.length > 0) {
+    if (session.isRunning) {
+      await Bun.sleep(ALERT_BUSY_POLL_MS);
+      continue;
+    }
+
+    const releaseSession = session.startProcessing();
+    try {
       const next = alertQueue.shift()!;
       console.log(`[ALERT] Dequeued: ${next.type} (${alertQueue.length} remaining)`);
       await processAlert(bot, next);
+    } finally {
+      releaseSession();
     }
-  } finally {
-    alertProcessing = false;
   }
 }
 

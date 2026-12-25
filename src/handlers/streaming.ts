@@ -141,6 +141,22 @@ async function sendChunkedMessages(
 }
 
 /**
+ * Send formatted text as a new message, as plain text if Telegram rejects the
+ * HTML.
+ */
+async function replyFormatted(
+  ctx: Context,
+  formatted: string
+): Promise<Message> {
+  try {
+    return await ctx.reply(formatted, { parse_mode: "HTML" });
+  } catch (htmlError) {
+    console.debug("HTML reply failed, using plain text:", htmlError);
+    return await ctx.reply(formatted);
+  }
+}
+
+/**
  * Create a status callback for streaming updates.
  */
 export function createStatusCallback(
@@ -183,17 +199,9 @@ export function createStatusCallback(
         if (!state.textMessages.has(segmentId)) {
           // New segment - create message
           const formatted = formatWithinLimit(content);
-          try {
-            const msg = await ctx.reply(formatted, { parse_mode: "HTML" });
-            state.textMessages.set(segmentId, msg);
-            state.lastContent.set(segmentId, formatted);
-          } catch (htmlError) {
-            // HTML parse failed, fall back to plain text
-            console.debug("HTML reply failed, using plain text:", htmlError);
-            const msg = await ctx.reply(formatted);
-            state.textMessages.set(segmentId, msg);
-            state.lastContent.set(segmentId, formatted);
-          }
+          const msg = await replyFormatted(ctx, formatted);
+          state.textMessages.set(segmentId, msg);
+          state.lastContent.set(segmentId, formatted);
           state.lastEditTimes.set(segmentId, now);
         } else if (now - lastEdit > STREAMING_THROTTLE_MS) {
           // Update existing segment message (throttled)
@@ -237,10 +245,23 @@ export function createStatusCallback(
           state.lastEditTimes.set(segmentId, now);
         }
       } else if (statusType === "segment_end" && segmentId !== undefined) {
-        if (state.textMessages.has(segmentId) && content) {
-          const msg = state.textMessages.get(segmentId)!;
+        if (content) {
+          const msg = state.textMessages.get(segmentId);
           // Redact secrets BEFORE formatting (SEC-008: output redaction)
           const formatted = convertMarkdownToHtml(redactSecrets(content));
+
+          // session.ts sends no "text" update for up to 20 characters or right
+          // after the previous one, so this can be the segment's first message.
+          if (!msg) {
+            // Telegram rejects blank messages ("\n\n" before a tool call)
+            if (!formatted.trim()) return;
+            if (formatted.length <= TELEGRAM_MESSAGE_LIMIT) {
+              await replyFormatted(ctx, formatted);
+            } else {
+              await sendChunkedMessages(ctx, formatted);
+            }
+            return;
+          }
 
           // Skip if content unchanged
           if (formatted === state.lastContent.get(segmentId)) {

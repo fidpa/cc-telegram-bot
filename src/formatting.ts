@@ -15,6 +15,22 @@ export function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+// Underscores count as emphasis only around whole words. Inside a name, a path
+// or a URL they are literal: dropping one there shows the reader a wrong name,
+// while a literal underscore too many is only cosmetic.
+const EMPHASIS_START = String.raw`(?<![\p{L}\p{N}_/\\.$@=\-])`;
+const EMPHASIS_END = String.raw`(?![\p{L}\p{N}_/\\=\-]|\.[\p{L}\p{N}])`;
+const DOUBLE_UNDERSCORE = new RegExp(
+  `${EMPHASIS_START}__(?!\\s)([^_]+)(?<!\\s)__${EMPHASIS_END}`,
+  "gu"
+);
+const SINGLE_UNDERSCORE = new RegExp(
+  `${EMPHASIS_START}_(?!\\s)([^_]+)(?<!\\s)_${EMPHASIS_END}`,
+  "gu"
+);
+// Python names such as __init__ and __main__
+const DUNDER_NAME = /^[a-z][a-z0-9]*$/;
+
 /**
  * Convert standard markdown to Telegram-compatible HTML.
  *
@@ -25,6 +41,7 @@ export function convertMarkdownToHtml(text: string): string {
   // Store code blocks temporarily to avoid processing their contents
   const codeBlocks: string[] = [];
   const inlineCodes: string[] = [];
+  const linkTargets: string[] = [];
 
   // Save code blocks first (```code```)
   text = text.replace(/```(?:\w+)?\n?([\s\S]*?)```/g, (_, code) => {
@@ -41,6 +58,12 @@ export function convertMarkdownToHtml(text: string): string {
   // Escape HTML entities in the remaining text
   text = escapeHtml(text);
 
+  // Save link targets, the label stays and is formatted like any other text
+  text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, target) => {
+    linkTargets.push(target);
+    return `[${label}](\x00LINK${linkTargets.length - 1}\x00)`;
+  });
+
   // Headers: ## Header -> <b>Header</b>
   text = text.replace(/^#{1,6}\s+(.+)$/gm, "<b>$1</b>\n");
 
@@ -51,10 +74,12 @@ export function convertMarkdownToHtml(text: string): string {
   text = text.replace(/(?<!\*)\*(.+?)\*(?!\*)/g, "<b>$1</b>");
 
   // Double underscore: __text__ -> <b>text</b>
-  text = text.replace(/__([^_]+)__/g, "<b>$1</b>");
+  text = text.replace(DOUBLE_UNDERSCORE, (match, inner) =>
+    DUNDER_NAME.test(inner) ? match : `<b>${inner}</b>`
+  );
 
   // Italic: _text_ -> <i>text</i> (but not __text__)
-  text = text.replace(/(?<!_)_([^_]+)_(?!_)/g, "<i>$1</i>");
+  text = text.replace(SINGLE_UNDERSCORE, "<i>$1</i>");
 
   // Blockquotes: &gt; text -> <blockquote>text</blockquote>
   text = convertBlockquotes(text);
@@ -66,12 +91,19 @@ export function convertMarkdownToHtml(text: string): string {
   text = text.replace(/^[-*]{3,}$/gm, "");
 
   // Links: [text](url) -> <a href="url">text</a>
-  text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+  text = text.replace(
+    /\[([^\]]+)\]\(\x00LINK(\d+)\x00\)/g,
+    (_, label, i) => `<a href="${linkTargets[Number(i)]}">${label}</a>`
+  );
 
-  // Restore code blocks
+  // Restore code. The replacement is a function because replace() expands $$,
+  // $& and $' in a replacement string, and shell code is full of those.
   for (let i = 0; i < codeBlocks.length; i++) {
     const escapedCode = escapeHtml(codeBlocks[i]!);
-    text = text.replace(`\x00CODEBLOCK${i}\x00`, `<pre>${escapedCode}</pre>`);
+    text = text.replace(
+      `\x00CODEBLOCK${i}\x00`,
+      () => `<pre>${escapedCode}</pre>`
+    );
   }
 
   // Restore inline code
@@ -79,7 +111,7 @@ export function convertMarkdownToHtml(text: string): string {
     const escapedCode = escapeHtml(inlineCodes[i]!);
     text = text.replace(
       `\x00INLINECODE${i}\x00`,
-      `<code>${escapedCode}</code>`
+      () => `<code>${escapedCode}</code>`
     );
   }
 

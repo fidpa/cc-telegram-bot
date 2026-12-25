@@ -37,6 +37,7 @@ cc-telegram-bot/
 |   +-- session.ts     # Claude Agent SDK session management
 |   +-- cost.ts        # Per-user cost accounting and the monthly ceiling
 |   +-- ...
++-- test/              # Tests (bun test), setup.ts isolates them from a real bot
 +-- ask_user_mcp/      # MCP server for Telegram inline keyboards
 +-- launchagent/       # macOS LaunchAgent for always-on operation
 +-- systemd/           # Linux systemd service + timer for the EOD report
@@ -73,9 +74,10 @@ Feature requests are welcome. Please provide:
 
 2. **Make your changes** following the coding standards below
 
-3. **Run type checking**:
+3. **Run type checking and the tests**. A change to behavior needs a test that fails without it:
    ```bash
    bun run typecheck
+   bun run test
    ```
 
 4. **Commit your changes** with a conventional commit message:

@@ -314,6 +314,7 @@ cc-telegram-bot/
 |       +-- commands.ts    # Bot command handlers (/start, /new, /model, /alert, etc.)
 |       +-- media-group.ts # Media group buffering for albums
 |       +-- index.ts       # Handler exports
++-- test/                  # Tests (bun test)
 +-- ask_user_mcp/          # MCP server for interactive Telegram buttons
 +-- scripts/               # Utility scripts (test-alert, trigger-eod-report)
 +-- launchagent/           # macOS LaunchAgent for always-on operation
@@ -477,7 +478,7 @@ Contributions welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guideli
 
 **Areas where help is appreciated**:
 - Container-based deployment (Dockerfile for isolated operation)
-- Automated test suite (unit tests for security checks, integration tests for message flow)
+- More tests (`test/` covers Markdown conversion, answer delivery and the alert queue so far)
 - Additional MCP server examples (calendar, notes, home automation)
 - Multi-language system prompt templates
 - Webhook mode as alternative to long polling

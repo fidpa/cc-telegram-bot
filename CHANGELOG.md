@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-25: Short answers, code and alerts arrive as intended
+
+A bug-fix release for three cases in which the chat showed nothing or something wrong.
+There are no configuration changes.
+
+### Fixed
+
+- **Short answers reach the chat.** An answer of up to 20 characters ("Yes.", "Done.", a
+  number) was logged as complete but never sent. The same happened to a closing sentence
+  that followed less than 500 ms after the previous text. The end of a text segment now
+  creates the message if no streaming update has done so before
+  (`src/handlers/streaming.ts`)
+- **Code and names with underscores arrive unchanged.** `$$`, `$&` and `$'` in code were
+  expanded as replacement patterns, so `kill $$` arrived as `kill $` and `grep 'error$'`
+  pulled the rest of the message into the command. Outside of code, `MAX_RETRY_COUNT`
+  lost its underscores and links containing underscores broke. Underscores now mark
+  emphasis only around whole words, names such as `__init__` stay as they are, and link
+  targets are not formatted (`src/formatting.ts`)
+- **Alerts that arrive during `/alert` are no longer lost.** Such an alert used up the
+  rate limit within milliseconds and was dropped, together with the other alerts of that
+  minute. It now stays in the queue until the alert session is free and counts once. The
+  first alert of a day waits as well, where it used to run alongside `/alert` in the same
+  session (`src/alert-socket.ts`, `src/handlers/commands.ts`)
+
+### Added
+
+- **A test suite.** `bun run test` covers the three fixes above and runs as its own CI
+  job. The tests replace the configuration, Telegram and the Claude SDK, so they do not
+  touch a bot installed on the same machine
+
 ## [1.4.3] - 2026-12-19: cross-spawn resolves to the patched 7.1 line
 
 A dependency security release. A running bot does not change, and there are no
@@ -674,7 +704,8 @@ heading, which described a release that shipped four unrelated files.
 - Core architecture: grammY Telegram bot, Claude Agent SDK integration, streaming responses,
   multi-modal input (text, voice, photo, document, video), MCP support
 
-[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.3...HEAD
+[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.4...HEAD
+[1.4.4]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.0...v1.4.1

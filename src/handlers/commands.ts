@@ -535,6 +535,10 @@ export async function handleAlert(ctx: Context): Promise<void> {
     }
   }
 
+  // Reserve the session in the same step as the check above, so that an alert
+  // from the socket queues behind this request instead of running alongside it.
+  const releaseSession = alertSession.startProcessing();
+
   // Import streaming utilities
   const { StreamingState, createStatusCallback } = await import("./streaming");
   const { auditLog } = await import("../utils");
@@ -567,5 +571,7 @@ export async function handleAlert(ctx: Context): Promise<void> {
     if (!errorStr.includes("abort") && !errorStr.includes("cancel")) {
       await ctx.reply("❌ An error occurred. Check logs for details.");
     }
+  } finally {
+    releaseSession();
   }
 }

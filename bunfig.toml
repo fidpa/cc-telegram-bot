@@ -1,0 +1,3 @@
+[test]
+# Isolates every test run from a real installation, see the file header.
+preload = ["./test/setup.ts"]

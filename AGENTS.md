@@ -10,6 +10,7 @@ The `CLAUDE.md` in the repository root is not a set of instructions for coding a
 bun run start      # Run the bot
 bun run dev        # Run with auto-reload (--watch)
 bun run typecheck  # Run TypeScript type checking
+bun run test       # Run the tests in test/
 bun install        # Install dependencies
 ```
 
@@ -123,9 +124,15 @@ instances can coexist on one machine:
 
 ### Verification
 
-There is no test suite: `package.json` has no `test` script. The seven CI jobs in `.github/workflows/lint.yml` (type check, ShellCheck, plist parse, config docs, Markdown links, changelog links, gitleaks) check no runtime behavior. A plan or change that lists "run the tests" as its verification has none.
+`bun run test` runs the tests in `test/`, and so does the `test` job in `.github/workflows/lint.yml`. The other seven CI jobs (type check, ShellCheck, plist parse, config docs, Markdown links, changelog links, gitleaks) check no runtime behavior.
 
-A change to a handler's behavior is verified by triggering that path for real:
+The tests cover only part of the code: Markdown conversion (`formatting.test.ts`), delivery of answers to the chat (`streaming.test.ts`) and the alert queue (`alert-queue.test.ts`). A green run says nothing about the rest.
+
+- Every change to behavior brings a test that fails on the code before the change. Check that it does, and that it fails on the assertion you mean.
+- `test/setup.ts` is preloaded through `bunfig.toml`. It drops every setting named in `.env.example`, moves the home directory to a temporary one and replaces the Agent SDK. A test therefore never touches an installed bot, even in a checkout with a filled `.env`. Keep it that way: no network, no real Claude CLI, no fixed paths.
+- `test/helpers/claude.ts` plays Claude's turns, `test/helpers/telegram.ts` records what reaches the chat.
+
+What the tests cannot show (Telegram's own HTML parser, the real CLI, whisper, launchd) is verified by triggering that path for real:
 
 - start the bot with `bun run dev` and send the command or message in the chat,
 - import the module with `bun -e` and print the values in question,
