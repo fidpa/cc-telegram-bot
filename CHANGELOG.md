@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30: MCP servers and their keys stay with the bot
+
+A security release for installations that use MCP servers. Two things can need action:
+servers from the machine's Claude Code settings no longer reach the bot, and a Claude Code
+of your own under `CLAUDE_CODE_PATH` has to be recent enough.
+
+### Security
+
+- **A session reaches only the MCP servers from `mcp-config.ts`.** Until now it also
+  loaded the MCP servers from the user and project settings of the machine, and under
+  `bypassPermissions` every allowed user and group could have Claude call them without a
+  prompt. The session now passes `strictMcpConfig: true`. Measured with
+  `mcpServerStatus()` twelve seconds after the start of an SDK session (0.3.331, Claude
+  CLI 2.1.358), one run each: three servers of the machine plus the bot's own without the
+  option, only the bot's own with it. An installation that relied on servers from those
+  settings loses them, so move them to `mcp-config.ts` (`src/session.ts`)
+- **Keys no longer appear on the command line of Claude Code.** Until now it carried the
+  `env`, `headers` and URLs of all MCP servers from `mcp-config.ts`. With `ask-user`
+  enabled it also carried the bot's whole environment, `ANTHROPIC_API_KEY` included if it
+  is set. Other users of the machine could read all of this with `ps`. The servers now
+  reach Claude Code over stdin (`mcpServersDelivery: "initialize"`), and the bot adds only
+  `HOME`, `BOT_ID` and the user ID to the `ask-user` entry. Measured with `ps` and
+  made-up keys, SDK 0.3.331: all of them visible before, none after. If other people use
+  the machine, replace the keys (`src/session.ts`, `src/config.ts`)
+
+### Changed
+
+- **`CLAUDE_CODE_PATH` needs Claude Code 2.1.331 or newer if `mcp-config.ts` lists
+  servers.** An older one cannot take them over stdin and would end every session. The bot
+  now checks the version at startup, and with an older one it stops with a message that
+  names the path, the version found and the version needed. Installations without
+  `CLAUDE_CODE_PATH` use the Claude Code bundled with the SDK and need no change
+  (`src/claude-code.ts`)
+
 ## [1.5.0] - 2026-12-25: File access, secrets and foreign text are guarded more tightly
 
 A security release. One default changes: without `CLAUDE_WORKING_DIR`, the home directory
@@ -745,7 +779,8 @@ heading, which described a release that shipped four unrelated files.
 - Core architecture: grammY Telegram bot, Claude Agent SDK integration, streaming responses,
   multi-modal input (text, voice, photo, document, video), MCP support
 
-[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/fidpa/cc-telegram-bot/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/fidpa/cc-telegram-bot/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.4...v1.5.0
 [1.4.4]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/fidpa/cc-telegram-bot/compare/v1.4.2...v1.4.3

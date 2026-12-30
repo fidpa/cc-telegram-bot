@@ -21,9 +21,6 @@ import {
   STREAMING_THROTTLE_MS,
   ASK_USER_DIR,
   ASK_USER_TOOL_PREFIX,
-  THINKING_DEEP_KEYWORDS,
-  THINKING_DEFAULT,
-  THINKING_KEYWORDS,
   VERBOSE_LEVEL,
   WORKING_DIR,
 } from "./config";
@@ -35,58 +32,13 @@ import {
   checkToolCallSafety,
   stripToolWildcards,
 } from "./security";
+import { getThinkingLevel, getThinkingOptions } from "./thinking";
 import type {
   SavedSession,
   SessionHistory,
   StatusCallback,
   TokenUsage,
 } from "./types";
-
-type ThinkingLevel = "off" | "normal" | "deep";
-
-/**
- * Determine thinking level from the message keywords, floored at
- * THINKING_DEFAULT.
- *
- * Keywords raise, never lower: a baseline of `deep` is not undone by a message
- * that happens to contain a `normal` keyword. Anything else would make the
- * floor conditional on wording, which is the opposite of a floor.
- */
-function getThinkingLevel(message: string): ThinkingLevel {
-  const msgLower = message.toLowerCase();
-  const rank: Record<ThinkingLevel, number> = { off: 0, normal: 1, deep: 2 };
-
-  let level: ThinkingLevel = THINKING_DEFAULT;
-
-  // Check deep thinking triggers first (more specific)
-  if (THINKING_DEEP_KEYWORDS.some((k) => msgLower.includes(k))) {
-    level = "deep";
-  } else if (THINKING_KEYWORDS.some((k) => msgLower.includes(k))) {
-    level = "normal";
-  }
-
-  return rank[level] >= rank[THINKING_DEFAULT] ? level : THINKING_DEFAULT;
-}
-
-/**
- * Map a thinking level to SDK options.
- *
- * The deprecated `maxThinkingTokens` is only honoured as on/off on current
- * models, which collapsed "deep" into "normal". `effort` restores the
- * distinction between the two enabled levels.
- */
-function getThinkingOptions(
-  level: ThinkingLevel
-): Pick<Options, "thinking" | "effort"> {
-  switch (level) {
-    case "deep":
-      return { thinking: { type: "adaptive" }, effort: "max" };
-    case "normal":
-      return { thinking: { type: "adaptive" }, effort: "high" };
-    case "off":
-      return { thinking: { type: "disabled" } };
-  }
-}
 
 /**
  * Manages Claude Code sessions using the Agent SDK V1.
@@ -263,6 +215,14 @@ class ClaudeSession {
       // Per-user copy: the ask_user subprocess needs to know whose turn this
       // is to read the right context file. See mcpServersForUser() in config.ts.
       mcpServers: mcpServersForUser(userId),
+      // Over stdin. The SDK's default puts env and headers of these servers on
+      // the command line, where other users of the machine can read them.
+      // config.ts checks at startup that CLAUDE_CODE_PATH is new enough.
+      mcpServersDelivery: "initialize",
+      // Only those servers. Otherwise settingSources also attaches the MCP
+      // servers configured on the machine, which every allowed user and group
+      // could reach without a prompt under bypassPermissions.
+      strictMcpConfig: true,
       // The account's claude.ai connectors (Gmail, Drive, ...) would run unprompted
       // under bypassPermissions. A true from any settings source wins, so no
       // settings.json can switch them back on.

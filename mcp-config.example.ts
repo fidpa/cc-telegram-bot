@@ -3,6 +3,8 @@
  *
  * Copy this file and customize for your setup.
  * Each MCP server gives Claude access to external tools/data.
+ * Put keys in `env` or `headers`, never in `args`: other users of the machine
+ * can read the arguments of a running program.
  *
  * Format matches Claude's MCP config schema.
  * See: https://docs.anthropic.com/en/docs/build-with-claude/mcp

@@ -39,6 +39,8 @@ Object.assign(process.env, {
   ALERT_SOCKET_SECRET: "test-socket-secret",
   AUDIT_LOG_HMAC_KEY: "test-hmac-key",
   WHISPER_MODE: "off",
+  // All tests write as the same user, together more than 20 messages a minute.
+  RATE_LIMIT_ENABLED: "false",
 });
 
 // config.ts asks homedir(), which ignores later changes to process.env.HOME.

@@ -16,7 +16,7 @@ bun install        # Install dependencies
 
 ## Architecture
 
-This is a Telegram bot (~7,000 lines TypeScript) that lets you control Claude Code from your phone via text, voice, photos, and documents. Built with Bun and grammY.
+This is a Telegram bot (~7,350 lines TypeScript) that lets you control Claude Code from your phone via text, voice, photos, and documents. Built with Bun and grammY.
 
 ### Message Flow
 
@@ -30,6 +30,8 @@ Alert socket -> Zod validation -> Secret check -> Rate limit -> Alert queue -> C
 - **`src/index.ts`** -- Entry point, registers handlers, starts polling, environment isolation (Layer 16)
 - **`src/config.ts`** -- Environment parsing, MCP loading, safety prompts, blocked command patterns
 - **`src/session.ts`** -- `ClaudeSession` class wrapping Agent SDK with streaming, session persistence, and defense-in-depth safety checks (path validation and tool allow/deny checks on tool calls)
+- **`src/thinking.ts`** -- Thinking level from the message keywords, mapped to SDK options
+- **`src/claude-code.ts`** -- Startup check that `CLAUDE_CODE_PATH` is new enough for the MCP servers
 - **`src/security.ts`** -- `RateLimiter` (token bucket), `isPathAllowed()`, `checkCommandSafety()` (regex patterns), `isToolAllowed()`, `stripToolWildcards()`, `checkToolCallSafety()`, `buildSafetyHook()` (`PreToolUse` denial), `isAuthorized()`
 - **`src/alert-socket.ts`** -- Unix socket listener for system alerts, alert prompts, EOD report generation
 - **`src/alert-db.ts`** -- SQLite store (`bun:sqlite`, WAL mode, prepared statements, 0o600): alert history, plus the connection shared with `cost.ts`
@@ -94,7 +96,7 @@ All config via `.env` (copy from `.env.example`). Key variables:
 - `WHISPER_MODE` -- Voice transcription mode (`local` or `off`)
 - `AUDIT_LOG_HMAC_KEY` -- HMAC key for audit log integrity
 
-MCP servers defined in `mcp-config.ts`.
+MCP servers defined in `mcp-config.ts`. Sessions see only these (`strictMcpConfig` in `session.ts`). They reach Claude Code over stdin, never on its command line (`mcpServersDelivery`), which needs the version in `MIN_CLAUDE_CODE_VERSION` in `claude-code.ts`.
 
 ### Runtime Files
 
@@ -132,10 +134,10 @@ instances can coexist on one machine:
 
 `bun run test` runs the tests in `test/`, and so does the `test` job in `.github/workflows/lint.yml`. The other seven CI jobs (type check, ShellCheck, plist parse, config docs, Markdown links, changelog links, gitleaks) check no runtime behavior.
 
-The tests cover only part of the code: Markdown conversion (`formatting.test.ts`), delivery of answers to the chat (`streaming.test.ts`), alerts (`alert-queue.test.ts`, `alert-messages.test.ts`), documents and archives (`documents.test.ts`), path and `rm` checks (`security.test.ts`), the list of secrets (`secrets.test.ts`) and what is decided at startup (`startup.test.ts`, each case in its own process). A green run says nothing about the rest.
+The tests cover only part of the code: Markdown conversion (`formatting.test.ts`), delivery of answers to the chat (`streaming.test.ts`), alerts (`alert-queue.test.ts`, `alert-messages.test.ts`), documents and archives (`documents.test.ts`), path and `rm` checks (`security.test.ts`), the list of secrets (`secrets.test.ts`), which MCP servers a session gets and how, and its thinking level (`session-options.test.ts`) and what is decided at startup (`startup.test.ts`, each case in its own process). A green run says nothing about the rest.
 
 - Every change to behavior brings a test that fails on the code before the change. Check that it does, and that it fails on the assertion you mean.
-- `test/setup.ts` is preloaded through `bunfig.toml`. It drops every setting named in `.env.example`, moves the home directory to a temporary one and replaces the Agent SDK. A test therefore never touches an installed bot, even in a checkout with a filled `.env`. Keep it that way: no network, no real Claude CLI, no fixed paths.
+- `test/setup.ts` is preloaded through `bunfig.toml`. It drops every setting named in `.env.example`, moves the home directory to a temporary one, turns off the rate limit and replaces the Agent SDK. A test therefore never touches an installed bot, even in a checkout with a filled `.env`. Keep it that way: no network, no real Claude CLI, no fixed paths.
 - `test/helpers/claude.ts` plays Claude's turns, `test/helpers/telegram.ts` records what reaches the chat.
 
 What the tests cannot show (Telegram's own HTML parser, the real CLI, whisper, launchd) is verified by triggering that path for real:

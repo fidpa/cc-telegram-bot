@@ -62,6 +62,12 @@ rather than merely reporting them. The check in the response stream is reporting
 only -- by the time a `tool_use` block is visible there the call has already
 been dispatched.
 
+Because every tool runs without a prompt, it matters which MCP servers a session
+can reach. These are the servers in `mcp-config.ts` and no others: the bot passes
+`strictMcpConfig: true`, which leaves out the MCP servers from the user and project
+settings, and `disableClaudeAiConnectors: true`, which leaves out the connectors of
+the claude.ai account (Gmail, Google Drive and others).
+
 **This is not configurable** -- the bot always runs in bypass mode. If you need permission prompts, use Claude Code directly instead.
 
 ## Threat Model
@@ -235,7 +241,16 @@ Variables removed:
 - `OPENAI_API_KEY`
 - `TYPEFULLY_API_KEY`
 
-Note: `ANTHROPIC_API_KEY` is intentionally kept -- required by the Agent SDK.
+Note: `ANTHROPIC_API_KEY` is intentionally kept -- required by the Agent SDK. Claude
+Code passes its environment on to the stdio MCP servers it starts, so each server in
+`mcp-config.ts` can read this key.
+
+Neither this environment nor the `env`, `headers` and URLs of the MCP servers appear on
+the command line of Claude Code, where other users of the machine could read them. The
+bot sends the servers over stdin (`mcpServersDelivery: "initialize"`). This needs Claude
+Code 2.1.331 or newer. With an older one under `CLAUDE_CODE_PATH` the bot does not start,
+and it never falls back to the command line. The `args` of a stdio server remain visible,
+because they are the command line of that server. Keys belong in its `env`.
 
 ### Layer 17: Log Sanitization
 

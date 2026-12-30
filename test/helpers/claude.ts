@@ -5,16 +5,27 @@
  * the fields src/session.ts reads.
  */
 
+import type { Options } from "@anthropic-ai/claude-agent-sdk";
+
 type Turn = (prompt: string) => AsyncIterable<unknown>;
 
-export const claude: { prompts: string[]; reply: Turn } = {
+export const claude: { prompts: string[]; options: Options[]; reply: Turn } = {
   /** Every prompt that reached Claude, in order. */
   prompts: [],
+  /** The session options passed with each of these prompts. */
+  options: [],
   reply: () => answer("ok"),
 };
 
-export function fakeQuery({ prompt }: { prompt: string }): AsyncIterable<unknown> {
+export function fakeQuery({
+  prompt,
+  options,
+}: {
+  prompt: string;
+  options: Options;
+}): AsyncIterable<unknown> {
   claude.prompts.push(prompt);
+  claude.options.push(options);
   return claude.reply(prompt);
 }
 

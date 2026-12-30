@@ -6,6 +6,7 @@
 
 import { homedir } from "os";
 import { resolve, dirname } from "path";
+import { requireClaudeCodeForMcp } from "./claude-code";
 import type { McpServerConfig } from "./types";
 
 // ============== Environment Setup ==============
@@ -698,12 +699,11 @@ export const ASK_USER_TOOL_PREFIX = `mcp__${ASK_USER_SERVER_KEY}`;
  * (verified against 0.3.233: two queries with different values produced spawns
  * with matching values, no leakage between them).
  *
- * process.env is spread in first because supplying `env` replaces the
- * inherited environment rather than extending it — without this the subprocess
- * would lose BOT_ID and rebuild the wrong handshake path, which is the failure
- * this whole area is about. index.ts has already stripped the secrets from
- * process.env by the time this runs, so the spread does not widen what the
- * subprocess can see.
+ * HOME and BOT_ID go along because the subprocess rebuilds the handshake path
+ * from them. Nothing else of process.env does: it may hold ANTHROPIC_API_KEY,
+ * and what a server is given here belongs to the configuration sent to Claude
+ * Code. Claude Code itself adds its own environment when it starts the server
+ * (measured with 2.1.331), PATH for finding `bun` included.
  */
 export function mcpServersForUser(
   userId: number
@@ -711,16 +711,11 @@ export function mcpServersForUser(
   const entry = MCP_SERVERS[ASK_USER_SERVER_KEY];
   if (!entry || !("command" in entry)) return MCP_SERVERS;
 
-  const inherited: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v === "string") inherited[k] = v;
-  }
-
   return {
     ...MCP_SERVERS,
     [ASK_USER_SERVER_KEY]: {
       ...entry,
-      env: { ...inherited, ...(entry.env ?? {}), ASK_USER_USER_ID: String(userId) },
+      env: { HOME, BOT_ID, ...(entry.env ?? {}), ASK_USER_USER_ID: String(userId) },
     },
   };
 }
@@ -767,6 +762,11 @@ if (ALLOWED_USERS.length === 0) {
     "ERROR: TELEGRAM_ALLOWED_USERS environment variable is required"
   );
   process.exit(1);
+}
+
+// The Claude Code bundled with the SDK is always new enough.
+if (process.env.CLAUDE_CODE_PATH && Object.keys(MCP_SERVERS).length > 0) {
+  requireClaudeCodeForMcp(process.env.CLAUDE_CODE_PATH);
 }
 
 // Validate local whisper setup

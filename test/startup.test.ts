@@ -4,7 +4,7 @@
  */
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -125,4 +125,59 @@ test.concurrent("a temp folder that is a link to elsewhere stops the start", asy
   } finally {
     rmSync(`/tmp/${id}`, { force: true });
   }
+}, 20_000);
+
+/** Starts a copy of the bot's configuration with its own mcp-config.ts and Claude Code. */
+async function startWithClaudeCode(name: string, claudeCode: string, mcpServers: string) {
+  const app = join(home, name);
+  cpSync(SRC, join(app, "src"), { recursive: true });
+  writeFileSync(join(app, "mcp-config.ts"), `export const MCP_SERVERS = ${mcpServers};`);
+  const path = join(app, "claude");
+  writeFileSync(path, `#!/bin/sh\n${claudeCode}\n`, { mode: 0o755 });
+  return { path, ...(await run([join(app, "src/config.ts")], { CLAUDE_CODE_PATH: path })) };
+}
+
+const SERVER = `{ "own": { command: "true" } }`;
+
+test.concurrent("a Claude Code too old for the MCP servers stops the start", async () => {
+  const { path, stderr, code } = await startWithClaudeCode(
+    "old", `echo "2.1.330 (Claude Code)"`, SERVER
+  );
+
+  expect(stderr).toContain("CLAUDE_CODE_PATH");
+  expect(stderr).toContain(path);
+  expect(stderr).toContain("2.1.330");
+  expect(stderr).toContain("2.1.331 or newer");
+  expect(code).toBe(1);
+}, 20_000);
+
+// Compared as text, 2.1.1000 would be older than 2.1.331
+test.concurrent.each(["2.1.331", "2.1.1000"])(
+  "Claude Code %s starts and does not see the token",
+  async (version) => {
+    const { stderr, code } = await startWithClaudeCode(
+      `new-${version}`, `[ -z "$TELEGRAM_BOT_TOKEN" ] && echo "${version} (Claude Code)"`, SERVER
+    );
+
+    expect(stderr).not.toContain("CLAUDE_CODE_PATH");
+    expect(code).toBe(0);
+  },
+  20_000
+);
+
+test.concurrent("without MCP servers an old Claude Code still starts", async () => {
+  const { stderr, code } = await startWithClaudeCode(
+    "no-servers", `echo "2.1.330 (Claude Code)"`, "{}"
+  );
+
+  expect(stderr).not.toContain("CLAUDE_CODE_PATH");
+  expect(code).toBe(0);
+}, 20_000);
+
+test.concurrent("an unknown Claude Code version is reported", async () => {
+  const { stderr, code } = await startWithClaudeCode("unknown", "exit 3", SERVER);
+
+  expect(stderr).toContain("WARNING: Could not read the version");
+  expect(stderr).toContain("2.1.331 or newer");
+  expect(code).toBe(0);
 }, 20_000);

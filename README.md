@@ -103,7 +103,7 @@ All configuration via environment variables (see [.env.example](.env.example)):
 | `BOT_PERSONA` | Optional | One-line role description at the top of the system prompt (default: admin bot) |
 | `CLAUDE_MODEL` | Optional | Default Claude model (default: `claude-sonnet-5-5`) |
 | `CLAUDE_CLI_PATH` | Optional | Path to the Claude CLI (auto-detected from `PATH`) |
-| `CLAUDE_CODE_PATH` | Optional | Path to the Claude Code executable for the Agent SDK (standalone builds) |
+| `CLAUDE_CODE_PATH` | Optional | Path to the Claude Code executable for the Agent SDK (standalone builds). With MCP servers it must be 2.1.331 or newer, otherwise the bot does not start |
 | `DOCS_DIR` | Optional | Directory scanned for existing documentation during alert handling (default: `~/Documents/docs`) |
 | `WHISPER_MODE` | Optional | `local` (default) or `off`; voice transcription mode |
 | `WHISPER_MODEL_PATH` | Optional | Path to GGML whisper model |
@@ -295,6 +295,8 @@ cc-telegram-bot/
 |   +-- index.ts           # Entry point, middleware chain, handler registration
 |   +-- config.ts          # Environment parsing, MCP loading, safety prompts
 |   +-- session.ts         # ClaudeSession class (Agent SDK, streaming, persistence)
+|   +-- thinking.ts        # Thinking level from the message keywords
+|   +-- claude-code.ts     # Version check for CLAUDE_CODE_PATH at startup
 |   +-- security.ts        # RateLimiter, path validation, command safety
 |   +-- alert-socket.ts    # Unix socket listener, alert prompts, EOD report
 |   +-- alert-db.ts        # SQLite store: alert history + per-user costs (bun:sqlite, WAL mode)
@@ -433,7 +435,9 @@ Copy and customize the MCP config:
 cp mcp-config.example.ts mcp-config.ts
 ```
 
-Add your MCP servers to the `MCP_SERVERS` object. Both stdio and HTTP transports are supported.
+Add your MCP servers to the `MCP_SERVERS` object. Both stdio and HTTP transports are supported. The bot uses only the servers listed there. MCP servers from your Claude Code settings or a project's `.mcp.json` are ignored.
+
+Put keys in `env` or `headers`, never in `args`: other users of the machine can read the arguments of a running program.
 
 ### Change Allowed Paths
 
